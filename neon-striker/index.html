@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEON STRIKER 3D — Three.js 面试实战小游戏</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <!--
+    使用原生 ES Modules + importmap，零构建直接运行。
+    面试点：生产环境通常使用 Vite/Webpack 打包并做 Tree-shaking；
+    在简单演示中，importmap 可以直接映射裸模块名 "three"。
+  -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- WebGL 渲染容器 -->
+  <div id="canvas-container"></div>
+
+  <!-- 游戏 HUD（顶部状态栏） -->
+  <div id="hud" class="hud hidden">
+    <div class="hud-left">
+      <div class="stat-card">
+        <span class="stat-label">SCORE</span>
+        <span id="score-value" class="stat-value">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">WAVE</span>
+        <span id="wave-value" class="stat-value">1</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">COMBO</span>
+        <span id="combo-value" class="stat-value accent">x1</span>
+      </div>
+    </div>
+
+    <div class="hud-center">
+      <div class="hp-wrapper">
+        <span class="stat-label">SHIELD</span>
+        <div class="hp-bar">
+          <div id="hp-fill" class="hp-fill"></div>
+        </div>
+        <span id="hp-text" class="hp-text">100%</span>
+      </div>
+      <div id="lock-indicator" class="lock-indicator">RAYCASTER LOCK: READY</div>
+    </div>
+
+    <!-- 右上角：面试展示神器 — 实时渲染性能 & 内存面板 -->
+    <div id="perf-panel" class="perf-panel">
+      <div class="perf-title">
+        <span>THREE.JS RENDER MONITOR</span>
+        <span class="badge">LIVE</span>
+      </div>
+      <div class="perf-grid">
+        <span>FPS</span><strong id="perf-fps">60</strong>
+        <span>Draw Calls</span><strong id="perf-calls" class="good">0</strong>
+        <span>Triangles</span><strong id="perf-tris">0</strong>
+        <span>Geometries</span><strong id="perf-geos">0</strong>
+        <span>Active Pool</span><strong id="perf-pool">0 / 0</strong>
+      </div>
+      <div class="perf-actions">
+        <button id="btn-hitbox" class="mini-btn" title="快捷键 H：显示/隐藏 Box3 包围盒">AABB 框 [H]</button>
+        <button id="btn-mute" class="mini-btn" title="快捷键 M：静音切换">音效: 开 [M]</button>
+        <button id="btn-pause" class="mini-btn" title="快捷键 P：暂停">暂停 [P]</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自定义鼠标准星（随 Raycaster 状态变色） -->
+  <div id="crosshair" class="crosshair hidden">
+    <div class="crosshair-ring"></div>
+    <div class="crosshair-dot"></div>
+  </div>
+
+  <!-- 受伤屏幕红光反馈 -->
+  <div id="damage-flash" class="damage-flash"></div>
+
+  <!-- 开始菜单弹窗 -->
+  <div id="overlay-start" class="overlay">
+    <div class="modal">
+      <div class="tag">THREE.JS INTERVIEW DEMO</div>
+      <h1>NEON STRIKER <span>3D</span></h1>
+      <p class="subtitle">
+        结合 Three.js 高频面试考点打造的 3D 霓虹战机闪避射击游戏
+      </p>
+
+      <div class="tech-pills">
+        <span>InstancedMesh (1 Draw Call 星空/隧道)</span>
+        <span>ObjectPool 对象池</span>
+        <span>Raycaster 射线锁定</span>
+        <span>GLSL 自定义 Shader 地面</span>
+        <span>Box3 AABB 碰撞检测</span>
+        <span>Dispose 显存回收</span>
+      </div>
+
+      <div class="controls-grid">
+        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键：移动战机</div>
+        <div><kbd>鼠标移动</kbd>：Raycaster 射线瞄准与锁定</div>
+        <div><kbd>左键</kbd> / <kbd>Space</kbd>：发射激光（长按连发）</div>
+        <div><kbd>H</kbd>：切换 Box3 碰撞盒可视化</div>
+      </div>
+
+      <button id="btn-start" class="primary-btn">开始游戏 START</button>
+    </div>
+  </div>
+
+  <!-- 暂停弹窗 -->
+  <div id="overlay-pause" class="overlay hidden">
+    <div class="modal compact">
+      <h2>PAUSED</h2>
+      <p class="subtitle">渲染循环已暂停（deltaTime 冻结，避免切回时物体瞬移）</p>
+      <div class="btn-row">
+        <button id="btn-resume" class="primary-btn">继续游戏</button>
+        <button id="btn-restart-pause" class="secondary-btn">重新开始</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 游戏结束弹窗 -->
+  <div id="overlay-gameover" class="overlay hidden">
+    <div class="modal compact">
+      <div class="tag danger">MISSION FAILED</div>
+      <h2>GAME OVER</h2>
+      <div class="final-stats">
+        <div>
+          <span class="stat-label">FINAL SCORE</span>
+          <strong id="final-score">0</strong>
+        </div>
+        <div>
+          <span class="stat-label">BEST SCORE</span>
+          <strong id="best-score">0</strong>
+        </div>
+        <div>
+          <span class="stat-label">WAVE REACHED</span>
+          <strong id="final-wave">1</strong>
+        </div>
+      </div>
+      <p class="subtitle small">
+        重开时会通过对象池回收全部活跃实体，无新增 Geometry 泄漏
+      </p>
+      <button id="btn-restart" class="primary-btn">再来一局 RETRY</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
